@@ -6,6 +6,11 @@
 
 require_once __DIR__ . '/database.php';
 
+// Prevent 500 Error if Database isn't setup
+if ($pdo === null && basename($_SERVER['PHP_SELF']) !== 'setup.php' && basename($_SERVER['PHP_SELF']) !== 'update_db.php') {
+    die("<h2>Database Connection Failed.</h2><p>Please check your config or run <a href='setup.php'>setup.php</a> to install the database locally.</p>");
+}
+
 /**
  * Check if user is logged in
  */
@@ -21,21 +26,60 @@ function isAdmin(): bool {
 }
 
 /**
- * Check if user is premium
+ * Get current user plan details
  */
-function isPremium(): bool {
-    if (!isLoggedIn()) return false;
-    if ($_SESSION['account_type'] === 'admin') return true;
-    if ($_SESSION['account_type'] !== 'premium') return false;
+function getCurrentPlan(): string {
+    if (!isLoggedIn()) return 'free';
     
-    // Check expiry
     global $pdo;
-    $stmt = $pdo->prepare("SELECT premium_expiry FROM users WHERE user_id = ?");
+    $stmt = $pdo->prepare("SELECT current_plan, premium_expiry, account_type FROM users WHERE user_id = ?");
     $stmt->execute([$_SESSION['user_id']]);
     $user = $stmt->fetch();
     
-    if (!$user || !$user['premium_expiry']) return false;
-    return strtotime($user['premium_expiry']) > time();
+    if (!$user) return 'free';
+    if ($user['current_plan'] === 'admin' || $user['account_type'] === 'admin') return 'gold'; // Admin gets everything
+    
+    // Check if subscription expired
+    if ($user['premium_expiry'] && strtotime($user['premium_expiry']) < time()) {
+        // Expired, revert to free
+        $pdo->prepare("UPDATE users SET current_plan = 'free' WHERE user_id = ?")->execute([$_SESSION['user_id']]);
+        return 'free';
+    }
+    
+    return $user['current_plan'] ?? 'free';
+}
+
+/**
+ * Check if user is premium (any paid plan)
+ */
+function isPremium(): bool {
+    $plan = getCurrentPlan();
+    return in_array($plan, ['bronze', 'silver', 'gold']);
+}
+
+/**
+ * Get Video Watch Limit in Minutes for the current user
+ */
+function getWatchLimit(): int {
+    $plan = getCurrentPlan();
+    switch ($plan) {
+        case 'bronze': return PLAN_BRONZE_LIMIT_MIN;
+        case 'silver': return PLAN_SILVER_LIMIT_MIN;
+        case 'gold': return PLAN_GOLD_LIMIT_MIN;
+        default: return PLAN_FREE_LIMIT_MIN;
+    }
+}
+
+/**
+ * Get watched minutes for a specific video
+ */
+function getWatchedMinutes(int $videoId): int {
+    if (!isLoggedIn()) return 0;
+    
+    global $pdo;
+    $stmt = $pdo->prepare("SELECT watched_minutes FROM watch_history WHERE user_id = ? AND video_id = ?");
+    $stmt->execute([$_SESSION['user_id'], $videoId]);
+    return (int) $stmt->fetchColumn();
 }
 
 /**
@@ -63,7 +107,7 @@ function getCurrentUser(): ?array {
     global $pdo;
     $stmt = $pdo->prepare("SELECT * FROM users WHERE user_id = ?");
     $stmt->execute([$_SESSION['user_id']]);
-    return $stmt->fetch();
+    return $stmt->fetch() ?: null;
 }
 
 /**
@@ -74,7 +118,11 @@ function redirect(string $url, string $message = '', string $type = 'success'): 
         $_SESSION['flash_message'] = $message;
         $_SESSION['flash_type'] = $type;
     }
-    header("Location: $url");
+    // Using JS/Meta refresh instead of HTTP header to bypass InfinityFree WAF redirect loops
+    echo "<!DOCTYPE html><html><head>";
+    echo "<meta http-equiv='refresh' content='0;url={$url}'>";
+    echo "<script>window.location.replace('{$url}');</script>";
+    echo "</head><body>Redirecting...</body></html>";
     exit;
 }
 
@@ -155,4 +203,62 @@ function createNotification(int $userId, string $title, string $message, string 
     global $pdo;
     $stmt = $pdo->prepare("INSERT INTO notifications (user_id, title, message, type) VALUES (?, ?, ?, ?)");
     $stmt->execute([$userId, $title, $message, $type]);
+}
+
+/**
+ * YouTube API Functions
+ */
+function fetchYouTubeAPI(string $endpoint, array $params = []) {
+    $params['key'] = YOUTUBE_API_KEY;
+    $url = "https://www.googleapis.com/youtube/v3/" . $endpoint . "?" . http_build_query($params);
+    
+    // Simple file cache (1 hour)
+    $cacheDir = __DIR__ . '/../uploads/yt_cache';
+    if (!is_dir($cacheDir)) @mkdir($cacheDir, 0777, true);
+    $cacheFile = $cacheDir . '/yt_cache_' . md5($url) . '.json';
+    
+    if (file_exists($cacheFile) && (time() - filemtime($cacheFile)) < 3600) {
+        return json_decode(file_get_contents($cacheFile), true);
+    }
+    
+    $ch = curl_init();
+    curl_setopt($ch, CURLOPT_URL, $url);
+    curl_setopt($ch, CURLOPT_RETURNTRANSFER, 1);
+    curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
+    $response = curl_exec($ch);
+    curl_close($ch);
+    
+    if ($response) {
+        @file_put_contents($cacheFile, $response);
+        return json_decode($response, true);
+    }
+    return null;
+}
+
+function getTrendingYouTubeVideos($max = 12) {
+    $data = fetchYouTubeAPI('videos', [
+        'part' => 'snippet,contentDetails,statistics',
+        'chart' => 'mostPopular',
+        'regionCode' => 'US',
+        'maxResults' => $max
+    ]);
+    return $data['items'] ?? [];
+}
+
+function searchYouTubeVideos($query, $max = 12) {
+    $data = fetchYouTubeAPI('search', [
+        'part' => 'snippet',
+        'q' => $query,
+        'type' => 'video',
+        'maxResults' => $max
+    ]);
+    return $data['items'] ?? [];
+}
+
+function getYouTubeVideoDetails($videoId) {
+    $data = fetchYouTubeAPI('videos', [
+        'part' => 'snippet,contentDetails,statistics',
+        'id' => $videoId
+    ]);
+    return $data['items'][0] ?? null;
 }

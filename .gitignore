@@ -1,0 +1,6 @@
+.DS_Store
+vidvault_deploy.zip
+uploads/yt_cache/*.json
+crop.py
+hello.php
+test.php

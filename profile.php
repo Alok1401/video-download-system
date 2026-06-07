@@ -20,7 +20,7 @@ if (isset($_GET['success'])) {
 
 // Fetch user downloads
 $stmt = $pdo->prepare("
-    SELECT d.*, v.title, v.thumbnail_url, v.category 
+    SELECT d.*, v.title, v.thumbnail_url, v.category, v.video_url
     FROM downloads d 
     JOIN videos v ON d.video_id = v.video_id 
     WHERE d.user_id = ? 
@@ -149,12 +149,21 @@ $payments = $stmt->fetchAll();
                         <div class="card mb-6">
                             <div class="card-body">
                                 <h3>Current Plan</h3>
-                                <?php if (isPremium()): ?>
-                                    <div style="margin:16px 0;padding:16px;background:rgba(245,158,11,0.1);border-radius:var(--radius-md);border:1px solid rgba(245,158,11,0.2);">
+                                <?php 
+                                    $plan = getCurrentPlan();
+                                    $limit = getWatchLimit();
+                                    
+                                    $stmt = $pdo->prepare("SELECT SUM(watched_minutes) FROM watch_history WHERE user_id = ?");
+                                    $stmt->execute([$_SESSION['user_id']]);
+                                    $totalWatched = (int) $stmt->fetchColumn();
+                                    $remaining = ($limit === -1) ? 'Unlimited' : max(0, $limit - $totalWatched);
+                                ?>
+                                <?php if ($plan === 'gold'): ?>
+                                    <div style="margin:16px 0;padding:16px;background:rgba(255, 215, 0, 0.1);border-radius:var(--radius-md);border:1px solid rgba(255, 215, 0, 0.3);">
                                         <div style="display:flex;justify-content:space-between;align-items:center;">
                                             <div>
-                                                <h4 style="color:var(--warning);margin-bottom:4px;">Premium Membership</h4>
-                                                <p style="font-size:0.85rem;color:var(--text-secondary);">Unlimited video downloads enabled.</p>
+                                                <h4 style="color:gold;margin-bottom:4px;">Gold Plan</h4>
+                                                <p style="font-size:0.85rem;color:var(--text-secondary);">Unlimited Access Enabled.</p>
                                             </div>
                                             <div style="text-align:right;">
                                                 <div style="font-size:0.8rem;color:var(--text-muted);">Valid until</div>
@@ -164,10 +173,12 @@ $payments = $stmt->fetchAll();
                                     </div>
                                 <?php else: ?>
                                     <div style="margin:16px 0;padding:16px;background:var(--bg-secondary);border-radius:var(--radius-md);">
-                                        <h4 style="margin-bottom:4px;">Basic Free Plan</h4>
-                                        <p style="font-size:0.85rem;color:var(--text-secondary);">1 download per day. Upgrade to remove limits.</p>
+                                        <h4 style="margin-bottom:4px; text-transform: capitalize;"><?= $plan ?> Plan</h4>
+                                        <p style="font-size:0.85rem;color:var(--text-secondary);">
+                                            Remaining Viewing Time: <strong><?= $remaining ?> <?= $remaining === 'Unlimited' ? '' : 'Minutes' ?></strong>
+                                        </p>
                                     </div>
-                                    <a href="pricing.php" class="btn btn-gold">Upgrade to Premium</a>
+                                    <a href="pricing.php" class="btn btn-primary" style="background: linear-gradient(135deg, #FFD700, #FDB931); color: #000; border: none;">Upgrade Plan</a>
                                 <?php endif; ?>
                             </div>
                         </div>

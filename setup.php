@@ -4,10 +4,20 @@
  * Creates all required tables and seeds sample data
  */
 
-$host = 'localhost';
-$user = 'root';
-$pass = '';
-$dbname = 'video_download_system';
+$is_local = (strpos($_SERVER['HTTP_HOST'] ?? 'localhost', 'localhost') !== false || 
+             strpos($_SERVER['HTTP_HOST'] ?? '127.0.0.1', '127.0.0.1') !== false);
+
+if ($is_local) {
+    $host = 'localhost';
+    $user = 'root';
+    $pass = '';
+    $dbname = 'vidvault';
+} else {
+    $host = 'sql306.infinityfree.com';
+    $user = 'if0_42112543';
+    $pass = 'rmIcxXjlSSua';
+    $dbname = 'if0_42112543_vidvault';
+}
 
 try {
     // Connect without database to create it
@@ -27,10 +37,22 @@ try {
         `password` VARCHAR(255) NOT NULL,
         `avatar` VARCHAR(255) DEFAULT NULL,
         `account_type` ENUM('free', 'premium', 'admin') DEFAULT 'free',
+        `current_plan` ENUM('free', 'bronze', 'silver', 'gold', 'admin') DEFAULT 'free',
         `premium_expiry` DATETIME DEFAULT NULL,
         `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
         `is_active` TINYINT(1) DEFAULT 1
+    ) ENGINE=InnoDB");
+
+    // Watch History Table
+    $pdo->exec("CREATE TABLE IF NOT EXISTS `watch_history` (
+        `id` INT AUTO_INCREMENT PRIMARY KEY,
+        `user_id` INT NOT NULL,
+        `video_id` INT NOT NULL,
+        `watched_minutes` INT DEFAULT 0,
+        `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        UNIQUE KEY `user_video` (`user_id`, `video_id`),
+        FOREIGN KEY (`user_id`) REFERENCES `users`(`user_id`) ON DELETE CASCADE
     ) ENGINE=InnoDB");
 
     // Videos Table
